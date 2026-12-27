@@ -138,6 +138,7 @@ export class PlatformService {
         praRealEnabled: organizations.praRealEnabled,
         aiCameraMonitoringAllowed: organizations.aiCameraMonitoringAllowed,
         aiCameraMonitoringEnabled: organizations.aiCameraMonitoringEnabled,
+        embroideryAiAllowed: organizations.embroideryAiAllowed,
         createdBy: organizations.createdBy,
         createdAt: organizations.createdAt,
       })
@@ -273,6 +274,7 @@ export class PlatformService {
         ...this.resolvePraSectionGrantsForWrite(input),
         aiCameraMonitoringAllowed: input.aiCameraMonitoringAllowed ?? false,
         aiCameraMonitoringEnabled: false,
+        embroideryAiAllowed: input.embroideryAiAllowed ?? false,
         createdBy: actor.sub,
       })
       .returning();
@@ -371,6 +373,9 @@ export class PlatformService {
                 ? {}
                 : { aiCameraMonitoringEnabled: false }),
             }
+          : {}),
+        ...(input.embroideryAiAllowed !== undefined
+          ? { embroideryAiAllowed: input.embroideryAiAllowed }
           : {}),
         updatedAt: new Date(),
       })
@@ -1682,6 +1687,7 @@ export class PlatformService {
       praRealEnabled?: boolean;
       aiCameraMonitoringAllowed?: boolean;
       aiCameraMonitoringEnabled?: boolean;
+      embroideryAiAllowed?: boolean;
       createdBy: string | null;
       createdAt: Date;
     },
@@ -1716,6 +1722,7 @@ export class PlatformService {
       praFakeEnabled: praFakeAllowed,
       praRealEnabled: praRealAllowed,
       aiCameraMonitoringAllowed,
+      embroideryAiAllowed: Boolean(row.embroideryAiAllowed),
       createdBy: row.createdBy,
       createdAt: row.createdAt.toISOString(),
       adminEmail: extras?.adminEmail ?? null,

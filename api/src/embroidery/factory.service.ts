@@ -16,6 +16,7 @@ import {
   factoryDesignAiAnalyzeSchema,
   factoryExtraModuleKindSchema,
   factoryStockTxnSchema,
+  clockFactoryAttendanceSchema,
   type CreateFactoryDailySheet,
   type CreateFactoryInwardChallan,
   type CreateFactoryItem,
@@ -32,6 +33,7 @@ import {
   type FactoryDesignAiAnalyze,
   type FactoryExtraModuleKind,
   type FactoryStockTxn,
+  type ClockFactoryAttendance,
 } from "@platform/contracts";
 import {
   factoryDailySheetLines,
@@ -66,11 +68,13 @@ import {
   factorySalarySlips,
   factoryStitchRates,
   factoryThreadConsumption,
+  organizations,
   type PlatformPgDb,
 } from "@platform/database-pg";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { DRIZZLE } from "../drizzle/drizzle.tokens";
+import { PlatformService } from "../platform/platform.service";
 
 function iso(d: Date | string | null | undefined): string | null {
   if (!d) return null;
@@ -78,16 +82,41 @@ function iso(d: Date | string | null | undefined): string | null {
 }
 
 function todayDateText(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Karachi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+const STANDARD_SHIFT_HOURS = 8;
+
+function parseAttendMoment(dateText: string, value?: string | null, fallbackNow = true): Date | null {
+  const raw = value?.trim();
+  if (raw) {
+    if (/^\d{2}:\d{2}$/.test(raw)) return new Date(`${dateText}T${raw}:00+05:00`);
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return fallbackNow ? new Date() : null;
+}
+
+function hoursBetween(start: Date, end: Date): number {
+  return Math.max(0, Math.round(((end.getTime() - start.getTime()) / 3_600_000) * 100) / 100);
+}
+
+function overtimeFromHours(hours: number, override?: number): number {
+  if (override != null && Number.isFinite(override)) return Math.max(0, Math.round(override * 100) / 100);
+  return Math.max(0, Math.round((hours - STANDARD_SHIFT_HOURS) * 100) / 100);
 }
 
 @Injectable()
 export class FactoryService {
-  constructor(@Inject(DRIZZLE) private readonly db: PlatformPgDb) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: PlatformPgDb,
+    private readonly platform: PlatformService,
+  ) {}
 
   private async nextSeq(
     organizationId: string,
@@ -363,7 +392,11 @@ export class FactoryService {
     );
   }
 
-  async createInwardChallan(organizationId: string, input: CreateFactoryInwardChallan) {
+  async createInwardChallan(
+    organizationId: string,
+    input: CreateFactoryInwardChallan,
+    createdByUserId?: string,
+  ) {
     const data = createFactoryInwardChallanSchema.parse(input);
     const [party] = await this.db
       .select()
@@ -389,6 +422,7 @@ export class FactoryService {
           partyCnNumber: data.partyCnNumber ?? null,
           vehicle: data.vehicle ?? null,
           receivedBy: data.receivedBy ?? null,
+          createdByUserId: createdByUserId ?? null,
         })
         .returning();
       if (!head) throw new BadRequestException("Failed to create inward challan");
@@ -448,7 +482,11 @@ export class FactoryService {
     );
   }
 
-  async createOutwardChallan(organizationId: string, input: CreateFactoryOutwardChallan) {
+  async createOutwardChallan(
+    organizationId: string,
+    input: CreateFactoryOutwardChallan,
+    createdByUserId?: string,
+  ) {
     const data = createFactoryOutwardChallanSchema.parse(input);
     const [party] = await this.db
       .select()
@@ -477,6 +515,7 @@ export class FactoryService {
           vehicle: data.vehicle ?? null,
           driverName: data.driverName ?? null,
           ewayRef: data.ewayRef ?? null,
+          createdByUserId: createdByUserId ?? null,
         })
         .returning();
       if (!head) throw new BadRequestException("Failed to create outward challan");
@@ -694,7 +733,7 @@ export class FactoryService {
     return rows.map(({ bill, partyName }) => this.mapJobBill(bill, partyName));
   }
 
-  async createJobBill(organizationId: string, input: CreateFactoryJobBill) {
+  async createJobBill(organizationId: string, input: CreateFactoryJobBill, createdByUserId?: string) {
     const data = createFactoryJobBillSchema.parse(input);
     const [party] = await this.db
       .select()
@@ -722,6 +761,7 @@ export class FactoryService {
           defectDeductionPkr: data.defectDeductionPkr,
           discountPkr: data.discountPkr,
           notes: data.notes ?? null,
+          createdByUserId: createdByUserId ?? null,
         })
         .returning();
       if (!row) throw new BadRequestException("Failed to create job bill");
@@ -739,6 +779,7 @@ export class FactoryService {
         refType: "job_bill",
         refId: row.id,
         narration: data.notes ?? `Job bill ${billNumber}`,
+        createdByUserId: createdByUserId ?? null,
       });
       return row;
     });
@@ -762,7 +803,11 @@ export class FactoryService {
     return rows.map(({ entry, partyName }) => this.mapLedgerEntry(entry, partyName));
   }
 
-  async createLedgerEntry(organizationId: string, input: CreateFactoryLedgerEntry) {
+  async createLedgerEntry(
+    organizationId: string,
+    input: CreateFactoryLedgerEntry,
+    createdByUserId?: string,
+  ) {
     const data = createFactoryLedgerEntrySchema.parse(input);
     if (data.accountKind === "party" && !data.partyId) {
       throw new BadRequestException("partyId required for party ledger entry");
@@ -780,6 +825,7 @@ export class FactoryService {
         refType: data.refType ?? null,
         refId: data.refId ?? null,
         narration: data.narration ?? null,
+        createdByUserId: createdByUserId ?? null,
       })
       .returning();
     if (!row) throw new BadRequestException("Failed to create ledger entry");
@@ -1046,9 +1092,18 @@ export class FactoryService {
     };
   }
 
-  async analyzeDesignAi(_organizationId: string, input: FactoryDesignAiAnalyze) {
+  async analyzeDesignAi(organizationId: string, input: FactoryDesignAiAnalyze) {
     const data = factoryDesignAiAnalyzeSchema.parse(input);
-    const apiKey = process.env.OPENAI_API_KEY?.trim();
+    const [org] = await this.db
+      .select({ embroideryAiAllowed: organizations.embroideryAiAllowed })
+      .from(organizations)
+      .where(eq(organizations.id, organizationId))
+      .limit(1);
+    if (!org?.embroideryAiAllowed) {
+      throw new BadRequestException("Embroidery AI is locked by Super Admin for this business.");
+    }
+    const llm = await this.platform.resolveOpenAiConfig();
+    const apiKey = llm.enabled && llm.configured ? llm.apiKey : null;
     const bytesApprox = Math.floor((data.fileContentBase64.length * 3) / 4);
     const heuristic = {
       stitchEstimate: Math.max(5000, Math.min(250_000, Math.round(bytesApprox / 40))),
@@ -1068,19 +1123,24 @@ export class FactoryService {
     };
 
     if (!apiKey) {
-      return { analysis: heuristic, message: "OPENAI_API_KEY not set — returned local stitch estimate." };
+      return {
+        analysis: heuristic,
+        message: llm.enabled
+          ? "LLM is not configured — returned local stitch estimate."
+          : "LLM is disabled by Super Admin — returned local stitch estimate.",
+      };
     }
 
     try {
       const mime = data.fileMimeType || "image/png";
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      const res = await fetch(llm.baseUrl, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "gpt-4o-mini",
+          model: llm.model || "gpt-4o-mini",
           response_format: { type: "json_object" },
           messages: [
             {
@@ -1163,7 +1223,12 @@ export class FactoryService {
     }
   }
 
-  async createExtra(organizationId: string, kind: FactoryExtraModuleKind, input: CreateFactoryExtraRecord) {
+  async createExtra(
+    organizationId: string,
+    kind: FactoryExtraModuleKind,
+    input: CreateFactoryExtraRecord,
+    createdByUserId?: string,
+  ) {
     factoryExtraModuleKindSchema.parse(kind);
     const body = createFactoryExtraRecordSchema.parse(input);
     const p = body.payload ?? {};
@@ -1315,6 +1380,10 @@ export class FactoryService {
             shift: this.extraStr(p, "shift") ?? "day",
             status: this.extraStr(p, "status") ?? "present",
             hours: String(this.extraNum(p, "hours", 8)),
+            checkInAt: this.extraStr(p, "checkInAt") ? parseAttendMoment(this.extraStr(p, "attendDate") ?? todayDateText(), this.extraStr(p, "checkInAt"), false) : null,
+            checkOutAt: this.extraStr(p, "checkOutAt") ? parseAttendMoment(this.extraStr(p, "attendDate") ?? todayDateText(), this.extraStr(p, "checkOutAt"), false) : null,
+            overtimeHours: String(this.extraNum(p, "overtimeHours", 0)),
+            overtimePkr: this.extraInt(p, "overtimePkr", 0),
             notes: this.extraStr(p, "notes"),
           })
           .returning();
@@ -1440,6 +1509,7 @@ export class FactoryService {
             vendorName: this.extraStr(p, "vendorName"),
             narration,
             status: this.extraStr(p, "status") ?? "posted",
+            createdByUserId: createdByUserId ?? null,
           })
           .returning();
         if (!row) throw new BadRequestException("Failed to create record");
@@ -1618,7 +1688,10 @@ export class FactoryService {
     for (const [k, v] of Object.entries(row)) {
       if (v instanceof Date) dto[k] = iso(v);
       else if (k === "createdAt" || k === "updatedAt") dto[k] = iso(v as Date | string | null | undefined);
-      else if (typeof v === "string" && (k === "hours" || k === "qty" || k === "commissionPct" || k === "weightKg"))
+      else if (
+        typeof v === "string" &&
+        (k === "hours" || k === "overtimeHours" || k === "qty" || k === "commissionPct" || k === "weightKg")
+      )
         dto[k] = Number(v);
       else dto[k] = v;
     }
@@ -1849,6 +1922,223 @@ export class FactoryService {
       refType: r.refType,
       refId: r.refId,
       createdAt: iso(r.createdAt)!,
+    };
+  }
+
+  async attendanceBoard(organizationId: string, branchId: string, date?: string, shift?: string) {
+    const attendDate = date?.trim() || todayDateText();
+    const shiftName = shift?.trim() || "day";
+    const operators = await this.db
+      .select()
+      .from(factoryOperators)
+      .where(
+        and(
+          eq(factoryOperators.organizationId, organizationId),
+          eq(factoryOperators.branchId, branchId),
+          eq(factoryOperators.active, "yes"),
+        ),
+      );
+    const rows = await this.db
+      .select()
+      .from(factoryAttendance)
+      .where(
+        and(
+          eq(factoryAttendance.organizationId, organizationId),
+          eq(factoryAttendance.branchId, branchId),
+          eq(factoryAttendance.attendDate, attendDate),
+          eq(factoryAttendance.shift, shiftName),
+        ),
+      );
+    const byOp = new Map(rows.map((r) => [r.operatorId, r]));
+    const board = operators
+      .map((op) => {
+        const row = byOp.get(op.id);
+        return {
+          operatorId: op.id,
+          code: op.code,
+          name: op.name,
+          attendDate,
+          shift: shiftName,
+          attendanceId: row?.id ?? null,
+          status: row?.status ?? "unmarked",
+          hours: row ? Number(row.hours) : 0,
+          overtimeHours: row ? Number(row.overtimeHours) : 0,
+          overtimePkr: row?.overtimePkr ?? 0,
+          checkInAt: iso(row?.checkInAt),
+          checkOutAt: iso(row?.checkOutAt),
+          notes: row?.notes ?? null,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return {
+      attendDate,
+      shift: shiftName,
+      standardHours: STANDARD_SHIFT_HOURS,
+      present: board.filter((r) => r.status === "present" || r.status === "half").length,
+      absent: board.filter((r) => r.status === "absent").length,
+      overtimeHours: board.reduce((s, r) => s + r.overtimeHours, 0),
+      rows: board,
+    };
+  }
+
+  async attendanceHistory(
+    organizationId: string,
+    branchId: string,
+    from?: string,
+    to?: string,
+    operatorId?: string,
+  ) {
+    const fromDate = from?.trim() || todayDateText();
+    const toDate = to?.trim() || fromDate;
+    const conds = [
+      eq(factoryAttendance.organizationId, organizationId),
+      eq(factoryAttendance.branchId, branchId),
+      gte(factoryAttendance.attendDate, fromDate),
+      lte(factoryAttendance.attendDate, toDate),
+    ];
+    if (operatorId?.trim()) conds.push(eq(factoryAttendance.operatorId, operatorId.trim()));
+    const rows = await this.db
+      .select({
+        attendance: factoryAttendance,
+        code: factoryOperators.code,
+        name: factoryOperators.name,
+      })
+      .from(factoryAttendance)
+      .leftJoin(factoryOperators, eq(factoryOperators.id, factoryAttendance.operatorId))
+      .where(and(...conds))
+      .orderBy(desc(factoryAttendance.attendDate), factoryOperators.name);
+    return rows.map(({ attendance, code, name }) => ({
+      id: attendance.id,
+      operatorId: attendance.operatorId,
+      operatorName: `${code ?? ""} ${name ?? ""}`.trim() || attendance.operatorId,
+      attendDate: attendance.attendDate,
+      shift: attendance.shift,
+      status: attendance.status,
+      hours: Number(attendance.hours),
+      overtimeHours: Number(attendance.overtimeHours),
+      overtimePkr: attendance.overtimePkr,
+      checkInAt: iso(attendance.checkInAt),
+      checkOutAt: iso(attendance.checkOutAt),
+      notes: attendance.notes,
+    }));
+  }
+
+  async clockAttendance(organizationId: string, input: ClockFactoryAttendance) {
+    const data = clockFactoryAttendanceSchema.parse(input);
+    const attendDate = data.attendDate?.trim() || todayDateText();
+    const shift = data.shift ?? "day";
+    const [operator] = await this.db
+      .select()
+      .from(factoryOperators)
+      .where(
+        and(
+          eq(factoryOperators.id, data.operatorId),
+          eq(factoryOperators.organizationId, organizationId),
+          eq(factoryOperators.branchId, data.branchId),
+        ),
+      )
+      .limit(1);
+    if (!operator) throw new NotFoundException("Operator not found");
+
+    const [existing] = await this.db
+      .select()
+      .from(factoryAttendance)
+      .where(
+        and(
+          eq(factoryAttendance.organizationId, organizationId),
+          eq(factoryAttendance.branchId, data.branchId),
+          eq(factoryAttendance.operatorId, data.operatorId),
+          eq(factoryAttendance.attendDate, attendDate),
+          eq(factoryAttendance.shift, shift),
+        ),
+      )
+      .orderBy(desc(factoryAttendance.createdAt))
+      .limit(1);
+
+    let status = existing?.status ?? "present";
+    let checkInAt = existing?.checkInAt ?? null;
+    let checkOutAt = existing?.checkOutAt ?? null;
+    let hours = existing ? Number(existing.hours) : 0;
+    let overtimeHours = existing ? Number(existing.overtimeHours) : 0;
+
+    if (data.action === "absent" || data.action === "leave") {
+      status = data.action;
+      checkInAt = null;
+      checkOutAt = null;
+      hours = 0;
+      overtimeHours = 0;
+    } else if (data.action === "half") {
+      status = "half";
+      checkInAt = checkInAt ?? parseAttendMoment(attendDate, data.checkInAt);
+      hours = 4;
+      overtimeHours = 0;
+    } else if (data.action === "in") {
+      if (checkInAt && !checkOutAt) throw new BadRequestException("Operator is already marked in");
+      status = "present";
+      checkInAt = parseAttendMoment(attendDate, data.checkInAt);
+      checkOutAt = null;
+      hours = 0;
+      overtimeHours = 0;
+    } else if (data.action === "out") {
+      if (!checkInAt) throw new BadRequestException("Mark aaya (in) before gaya (out)");
+      status = "present";
+      checkOutAt = parseAttendMoment(attendDate, data.checkOutAt);
+      if (checkOutAt && checkInAt && checkOutAt.getTime() < checkInAt.getTime()) {
+        throw new BadRequestException("Gaya time cannot be before aaya time");
+      }
+      hours = checkInAt && checkOutAt ? hoursBetween(checkInAt, checkOutAt) : hours;
+      overtimeHours = overtimeFromHours(hours, data.overtimeHours);
+    } else {
+      status = existing?.status ?? "present";
+      checkInAt = parseAttendMoment(attendDate, data.checkInAt, false) ?? checkInAt;
+      checkOutAt = parseAttendMoment(attendDate, data.checkOutAt, false) ?? checkOutAt;
+      if (checkInAt && checkOutAt) {
+        if (checkOutAt.getTime() < checkInAt.getTime()) {
+          throw new BadRequestException("Gaya time cannot be before aaya time");
+        }
+        hours = hoursBetween(checkInAt, checkOutAt);
+        overtimeHours = overtimeFromHours(hours, data.overtimeHours);
+      } else if (data.overtimeHours != null) {
+        overtimeHours = overtimeFromHours(hours, data.overtimeHours);
+      }
+    }
+
+    const values = {
+      status,
+      hours: String(hours),
+      overtimeHours: String(overtimeHours),
+      checkInAt,
+      checkOutAt,
+      notes: data.notes ?? existing?.notes ?? null,
+    };
+
+    const [row] = existing
+      ? await this.db.update(factoryAttendance).set(values).where(eq(factoryAttendance.id, existing.id)).returning()
+      : await this.db
+          .insert(factoryAttendance)
+          .values({
+            organizationId,
+            branchId: data.branchId,
+            operatorId: data.operatorId,
+            attendDate,
+            shift,
+            ...values,
+          })
+          .returning();
+    if (!row) throw new BadRequestException("Failed to save attendance");
+    return {
+      id: row.id,
+      operatorId: row.operatorId,
+      operatorName: `${operator.code} · ${operator.name}`,
+      attendDate: row.attendDate,
+      shift: row.shift,
+      status: row.status,
+      hours: Number(row.hours),
+      overtimeHours: Number(row.overtimeHours),
+      overtimePkr: row.overtimePkr,
+      checkInAt: iso(row.checkInAt),
+      checkOutAt: iso(row.checkOutAt),
+      notes: row.notes,
     };
   }
 

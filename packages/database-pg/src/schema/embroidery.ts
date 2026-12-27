@@ -87,6 +87,7 @@ export const embroideryCustomerOrders = pgTable("embroidery_customer_orders", {
   dueDate: text("due_date"),
   quantity: integer("quantity").notNull().default(1),
   notes: text("notes"),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -121,6 +122,7 @@ export const embroideryJobs = pgTable("embroidery_jobs", {
   priority: text("priority").notNull().default("normal"),
   needleChartJson: text("needle_chart_json"),
   detailsJson: text("details_json"),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -203,6 +205,7 @@ export const embroideryDeliveries = pgTable("embroidery_deliveries", {
   vehicle: text("vehicle"),
   driverName: text("driver_name"),
   detailsJson: text("details_json"),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

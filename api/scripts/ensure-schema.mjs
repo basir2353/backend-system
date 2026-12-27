@@ -4,7 +4,7 @@
  *
  * Uses `pg` from packages/database-pg (always present in the Docker image).
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,7 @@ const FACTORY_SCHEMA_FILES = [
   "ensure_factory_tables.sql",
   "ensure_factory_depth.sql",
   "ensure_factory_extra_modules.sql",
+  "ensure_embroidery_ai_cash.sql",
 ];
 
 /** Taqreeb hall / booking DDL. */
@@ -138,6 +139,11 @@ const STATEMENTS = [
   `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS guest_max_orders_per_hour integer NOT NULL DEFAULT 12`,
   `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS ai_camera_monitoring_allowed boolean NOT NULL DEFAULT false`,
   `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS ai_camera_monitoring_enabled boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS embroidery_ai_allowed boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE factory_attendance ADD COLUMN IF NOT EXISTS check_in_at timestamptz`,
+  `ALTER TABLE factory_attendance ADD COLUMN IF NOT EXISTS check_out_at timestamptz`,
+  `ALTER TABLE factory_attendance ADD COLUMN IF NOT EXISTS overtime_hours numeric(6,2) NOT NULL DEFAULT 0`,
+  `ALTER TABLE factory_attendance ADD COLUMN IF NOT EXISTS overtime_pkr integer NOT NULL DEFAULT 0`,
   // Restaurant AI — keep early in STATEMENTS so Railway bootstrap timeout cannot skip these.
   `CREATE TABLE IF NOT EXISTS pops_ai_conversations (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1893,6 +1899,63 @@ const STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS platform_media_assets_org_idx ON platform_media_assets (organization_id)`,
   `CREATE INDEX IF NOT EXISTS platform_media_assets_user_idx ON platform_media_assets (uploaded_by_user_id)`,
   `CREATE INDEX IF NOT EXISTS platform_media_assets_flag_idx ON platform_media_assets (flag_status)`,
+  // Embroidery AI + factory cash — must run even when factory_parties already exists.
+  `ALTER TABLE embroidery_customer_orders ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL`,
+  `ALTER TABLE embroidery_jobs ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL`,
+  `ALTER TABLE embroidery_deliveries ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL`,
+  `ALTER TABLE factory_job_bills ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL`,
+  `ALTER TABLE factory_ledger_entries ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL`,
+  `ALTER TABLE factory_expenses ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL`,
+  `ALTER TABLE factory_inward_challans ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL`,
+  `ALTER TABLE factory_outward_challans ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL`,
+  `CREATE TABLE IF NOT EXISTS factory_cash_sessions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    branch_id uuid NOT NULL REFERENCES pops_branches(id) ON DELETE CASCADE,
+    opened_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+    closed_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+    opened_at timestamptz NOT NULL DEFAULT now(),
+    closed_at timestamptz,
+    opening_float_pkr integer NOT NULL DEFAULT 0,
+    counted_cash_pkr integer,
+    expected_cash_pkr integer,
+    over_short_pkr integer,
+    status text NOT NULL DEFAULT 'open',
+    notes text
+  )`,
+  `CREATE INDEX IF NOT EXISTS factory_cash_sessions_org_branch_idx
+    ON factory_cash_sessions (organization_id, branch_id, status)`,
+  `CREATE TABLE IF NOT EXISTS factory_cash_movements (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    branch_id uuid NOT NULL REFERENCES pops_branches(id) ON DELETE CASCADE,
+    session_id uuid REFERENCES factory_cash_sessions(id) ON DELETE SET NULL,
+    movement_date text NOT NULL,
+    type text NOT NULL,
+    amount_pkr integer NOT NULL,
+    reason text,
+    party_id uuid REFERENCES factory_parties(id) ON DELETE SET NULL,
+    job_bill_id uuid REFERENCES factory_job_bills(id) ON DELETE SET NULL,
+    created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS factory_cash_movements_org_branch_date_idx
+    ON factory_cash_movements (organization_id, branch_id, movement_date)`,
+  `CREATE TABLE IF NOT EXISTS factory_job_bill_collections (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    branch_id uuid NOT NULL REFERENCES pops_branches(id) ON DELETE CASCADE,
+    bill_id uuid NOT NULL REFERENCES factory_job_bills(id) ON DELETE CASCADE,
+    party_id uuid NOT NULL REFERENCES factory_parties(id) ON DELETE RESTRICT,
+    collection_date text NOT NULL,
+    amount_pkr integer NOT NULL,
+    pay_mode text NOT NULL DEFAULT 'cash',
+    notes text,
+    created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS factory_job_bill_collections_bill_idx
+    ON factory_job_bill_collections (bill_id)`,
 ];
 function loadEducationSchemaSql(appRoot) {
   const scriptsDir = join(appRoot, "scripts");
@@ -2092,6 +2155,21 @@ function stripSsl(raw) {
       }
     }
   }
+  for (const chunk of factoryChunks) {
+    if (!String(chunk).includes("ensure_embroidery_ai_cash.sql")) continue;
+    const parts = String(chunk)
+      .split(";")
+      .map((s) => s.trim())
+      .filter((s) => s.replace(/--[^\\n]*/g, "").trim().length > 0);
+    for (const part of parts) {
+      try {
+        await client.query(part);
+        console.log("[ensure-schema] OK: embroidery-ai-cash", part.slice(0, 48).replace(/\\n/g, " "));
+      } catch (err) {
+        console.warn("[ensure-schema] embroidery-ai-cash skip:", err && err.message ? err.message : err);
+      }
+    }
+  }
 
   let taqreebPresent = false;
   try {
@@ -2134,12 +2212,19 @@ function stripSsl(raw) {
 });
 `;
 
-  const result = spawnSync(process.execPath, ["-e", runner], {
+  const runnerPath = join(dbPkgRoot, `.ensure-schema-runner-${process.pid}.cjs`);
+  writeFileSync(runnerPath, runner, "utf8");
+  const result = spawnSync(process.execPath, [runnerPath], {
     cwd: dbPkgRoot,
     env: process.env,
     stdio: "inherit",
     shell: false,
   });
+  try {
+    unlinkSync(runnerPath);
+  } catch {
+    // ignore temp cleanup
+  }
 
   if (result.status !== 0) {
     console.error("[ensure-schema] aborted with status", result.status);

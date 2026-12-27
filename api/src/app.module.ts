@@ -37,6 +37,7 @@ import { AiCameraModule } from "./ai-camera/ai-camera.module";
 import { PrintingModule } from "./printing/printing.module";
 import { ReportsModule } from "./reports/reports.module";
 import { RestaurantAiModule } from "./restaurant-ai/restaurant-ai.module";
+import { EmbroideryAiModule } from "./embroidery-ai/embroidery-ai.module";
 
 @Module({
   imports: [
@@ -88,6 +89,7 @@ import { RestaurantAiModule } from "./restaurant-ai/restaurant-ai.module";
     PrintingModule,
     ReportsModule,
     RestaurantAiModule,
+    EmbroideryAiModule,
     GoogleDriveModule,
   ],
 })

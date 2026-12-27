@@ -17,6 +17,11 @@ import {
   factoryDesignAiAnalyzeSchema,
   factoryExtraModuleKindSchema,
   factoryStockTxnSchema,
+  closeFactoryCashSessionSchema,
+  collectFactoryJobBillSchema,
+  createFactoryCashMovementSchema,
+  openFactoryCashSessionSchema,
+  clockFactoryAttendanceSchema,
 } from "@platform/contracts";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { CurrentUser } from "../auth/current-user.decorator";
@@ -25,13 +30,17 @@ import { PermissionsGuard } from "../users/permissions.guard";
 import { RequirePermissions } from "../users/require-permission.decorator";
 import { SystemTypeGuard } from "../users/system-type.guard";
 import { RequireSystemType } from "../users/require-system-type.decorator";
+import { FactoryOpsService } from "./factory-ops.service";
 import { FactoryService } from "./factory.service";
 
 @Controller("v1/factory")
 @UseGuards(JwtAuthGuard, PermissionsGuard, SystemTypeGuard)
 @RequireSystemType("embroidery")
 export class FactoryController {
-  constructor(private readonly factory: FactoryService) {}
+  constructor(
+    private readonly factory: FactoryService,
+    private readonly ops: FactoryOpsService,
+  ) {}
 
   private orgId(user: AccessJwtPayload): string {
     return user.organizationId;
@@ -83,7 +92,11 @@ export class FactoryController {
   @Post("inward-challans")
   @RequirePermissions("embroidery.manage", "*")
   createInwardChallan(@CurrentUser() user: AccessJwtPayload, @Body() body: unknown) {
-    return this.factory.createInwardChallan(this.orgId(user), createFactoryInwardChallanSchema.parse(body));
+    return this.factory.createInwardChallan(
+      this.orgId(user),
+      createFactoryInwardChallanSchema.parse(body),
+      user.sub,
+    );
   }
 
   @Get("outward-challans")
@@ -95,7 +108,11 @@ export class FactoryController {
   @Post("outward-challans")
   @RequirePermissions("embroidery.manage", "*")
   createOutwardChallan(@CurrentUser() user: AccessJwtPayload, @Body() body: unknown) {
-    return this.factory.createOutwardChallan(this.orgId(user), createFactoryOutwardChallanSchema.parse(body));
+    return this.factory.createOutwardChallan(
+      this.orgId(user),
+      createFactoryOutwardChallanSchema.parse(body),
+      user.sub,
+    );
   }
 
   @Get("operators")
@@ -131,7 +148,11 @@ export class FactoryController {
   @Post("job-bills")
   @RequirePermissions("embroidery.manage", "*")
   createJobBill(@CurrentUser() user: AccessJwtPayload, @Body() body: unknown) {
-    return this.factory.createJobBill(this.orgId(user), createFactoryJobBillSchema.parse(body));
+    return this.factory.createJobBill(
+      this.orgId(user),
+      createFactoryJobBillSchema.parse(body),
+      user.sub,
+    );
   }
 
   @Get("ledger")
@@ -147,7 +168,11 @@ export class FactoryController {
   @Post("ledger")
   @RequirePermissions("embroidery.manage", "*")
   createLedgerEntry(@CurrentUser() user: AccessJwtPayload, @Body() body: unknown) {
-    return this.factory.createLedgerEntry(this.orgId(user), createFactoryLedgerEntrySchema.parse(body));
+    return this.factory.createLedgerEntry(
+      this.orgId(user),
+      createFactoryLedgerEntrySchema.parse(body),
+      user.sub,
+    );
   }
 
   @Get("advances")
@@ -160,6 +185,101 @@ export class FactoryController {
   @RequirePermissions("embroidery.manage", "*")
   createAdvance(@CurrentUser() user: AccessJwtPayload, @Body() body: unknown) {
     return this.factory.createAdvance(this.orgId(user), createFactoryOperatorAdvanceSchema.parse(body));
+  }
+
+  @Get("cash/session")
+  @RequirePermissions("embroidery.read", "embroidery.manage", "*")
+  cashSession(@CurrentUser() user: AccessJwtPayload, @Query("branchId") branchId: string) {
+    if (!branchId?.trim()) throw new BadRequestException("branchId query is required");
+    return this.ops.getOpenSession(this.orgId(user), branchId);
+  }
+
+  @Get("cash/sessions")
+  @RequirePermissions("embroidery.read", "embroidery.manage", "*")
+  cashSessions(@CurrentUser() user: AccessJwtPayload, @Query("branchId") branchId: string) {
+    if (!branchId?.trim()) throw new BadRequestException("branchId query is required");
+    return this.ops.listSessions(this.orgId(user), branchId);
+  }
+
+  @Post("cash/sessions")
+  @RequirePermissions("embroidery.manage", "*")
+  openCashSession(@CurrentUser() user: AccessJwtPayload, @Body() body: unknown) {
+    return this.ops.openSession(this.orgId(user), user.sub, openFactoryCashSessionSchema.parse(body));
+  }
+
+  @Post("cash/sessions/:id/close")
+  @RequirePermissions("embroidery.manage", "*")
+  closeCashSession(
+    @CurrentUser() user: AccessJwtPayload,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ) {
+    return this.ops.closeSession(
+      this.orgId(user),
+      user.sub,
+      id,
+      closeFactoryCashSessionSchema.parse(body),
+    );
+  }
+
+  @Get("cash/movements")
+  @RequirePermissions("embroidery.read", "embroidery.manage", "*")
+  cashMovements(
+    @CurrentUser() user: AccessJwtPayload,
+    @Query("branchId") branchId: string,
+    @Query("from") from?: string,
+    @Query("to") to?: string,
+  ) {
+    if (!branchId?.trim()) throw new BadRequestException("branchId query is required");
+    return this.ops.listMovements(this.orgId(user), branchId, from, to);
+  }
+
+  @Post("cash/movements")
+  @RequirePermissions("embroidery.manage", "*")
+  createCashMovement(@CurrentUser() user: AccessJwtPayload, @Body() body: unknown) {
+    return this.ops.createMovement(
+      this.orgId(user),
+      user.sub,
+      createFactoryCashMovementSchema.parse(body),
+    );
+  }
+
+  @Post("job-bills/:id/collect")
+  @RequirePermissions("embroidery.manage", "*")
+  collectJobBill(
+    @CurrentUser() user: AccessJwtPayload,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ) {
+    return this.ops.collectJobBill(
+      this.orgId(user),
+      user.sub,
+      id,
+      collectFactoryJobBillSchema.parse(body),
+    );
+  }
+
+  @Get("reports/:kind")
+  @RequirePermissions("embroidery.read", "embroidery.manage", "*")
+  factoryReport(
+    @CurrentUser() user: AccessJwtPayload,
+    @Param("kind") kind: string,
+    @Query("branchId") branchId: string,
+    @Query("from") from?: string,
+    @Query("to") to?: string,
+    @Query("userId") userId?: string,
+    @Query("operatorId") operatorId?: string,
+    @Query("partyId") partyId?: string,
+  ) {
+    if (!branchId?.trim()) throw new BadRequestException("branchId query is required");
+    return this.ops.runReport(this.orgId(user), kind, {
+      branchId,
+      from,
+      to,
+      userId,
+      operatorId,
+      partyId,
+    });
   }
 
   @Get("mis/summary")
@@ -210,6 +330,37 @@ export class FactoryController {
     return this.factory.analyzeDesignAi(this.orgId(user), factoryDesignAiAnalyzeSchema.parse(body));
   }
 
+  @Get("attendance")
+  @RequirePermissions("embroidery.read", "embroidery.manage", "*")
+  attendanceBoard(
+    @CurrentUser() user: AccessJwtPayload,
+    @Query("branchId") branchId: string,
+    @Query("date") date?: string,
+    @Query("shift") shift?: string,
+  ) {
+    if (!branchId?.trim()) throw new BadRequestException("branchId query is required");
+    return this.factory.attendanceBoard(this.orgId(user), branchId, date, shift);
+  }
+
+  @Get("attendance/history")
+  @RequirePermissions("embroidery.read", "embroidery.manage", "*")
+  attendanceHistory(
+    @CurrentUser() user: AccessJwtPayload,
+    @Query("branchId") branchId: string,
+    @Query("from") from?: string,
+    @Query("to") to?: string,
+    @Query("operatorId") operatorId?: string,
+  ) {
+    if (!branchId?.trim()) throw new BadRequestException("branchId query is required");
+    return this.factory.attendanceHistory(this.orgId(user), branchId, from, to, operatorId);
+  }
+
+  @Post("attendance/clock")
+  @RequirePermissions("embroidery.manage", "*")
+  clockAttendance(@CurrentUser() user: AccessJwtPayload, @Body() body: unknown) {
+    return this.factory.clockAttendance(this.orgId(user), clockFactoryAttendanceSchema.parse(body));
+  }
+
   @Get("extra/:kind")
   @RequirePermissions("embroidery.read", "embroidery.manage", "*")
   listExtra(
@@ -231,6 +382,11 @@ export class FactoryController {
   ) {
     const parsed = factoryExtraModuleKindSchema.safeParse(kind);
     if (!parsed.success) throw new BadRequestException("Invalid factory extra module kind");
-    return this.factory.createExtra(this.orgId(user), parsed.data, createFactoryExtraRecordSchema.parse(body));
+    return this.factory.createExtra(
+      this.orgId(user),
+      parsed.data,
+      createFactoryExtraRecordSchema.parse(body),
+      user.sub,
+    );
   }
 }

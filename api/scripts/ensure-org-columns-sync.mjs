@@ -33,6 +33,7 @@ const ORG_STATEMENTS = [
   `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS guest_max_orders_per_hour integer NOT NULL DEFAULT 12`,
   `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS ai_camera_monitoring_allowed boolean NOT NULL DEFAULT false`,
   `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS ai_camera_monitoring_enabled boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE organizations ADD COLUMN IF NOT EXISTS embroidery_ai_allowed boolean NOT NULL DEFAULT false`,
   `CREATE UNIQUE INDEX IF NOT EXISTS organizations_public_menu_slug_uidx ON organizations (public_menu_slug) WHERE public_menu_slug IS NOT NULL`,
   `CREATE UNIQUE INDEX IF NOT EXISTS organizations_public_reservation_slug_uidx ON organizations (public_reservation_slug) WHERE public_reservation_slug IS NOT NULL`,
   `ALTER TABLE pops_branches ADD COLUMN IF NOT EXISTS latitude text`,

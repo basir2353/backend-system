@@ -125,6 +125,7 @@ export const factoryInwardChallans = pgTable("factory_inward_challans", {
   vehicle: text("vehicle"),
   receivedBy: text("received_by"),
   detailsJson: text("details_json"),
+  createdByUserId: uuid("created_by_user_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -170,6 +171,7 @@ export const factoryOutwardChallans = pgTable("factory_outward_challans", {
   driverName: text("driver_name"),
   ewayRef: text("eway_ref"),
   detailsJson: text("details_json"),
+  createdByUserId: uuid("created_by_user_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -274,6 +276,7 @@ export const factoryJobBills = pgTable("factory_job_bills", {
   defectDeductionPkr: integer("defect_deduction_pkr").notNull().default(0),
   discountPkr: integer("discount_pkr").notNull().default(0),
   detailsJson: text("details_json"),
+  createdByUserId: uuid("created_by_user_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -294,6 +297,7 @@ export const factoryLedgerEntries = pgTable("factory_ledger_entries", {
   refType: text("ref_type"),
   refId: uuid("ref_id"),
   narration: text("narration"),
+  createdByUserId: uuid("created_by_user_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -498,6 +502,10 @@ export const factoryAttendance = pgTable("factory_attendance", {
   shift: text("shift").notNull().default("day"),
   status: text("status").notNull().default("present"),
   hours: numeric("hours", { precision: 6, scale: 2 }).notNull().default("8"),
+  checkInAt: timestamp("check_in_at", { withTimezone: true }),
+  checkOutAt: timestamp("check_out_at", { withTimezone: true }),
+  overtimeHours: numeric("overtime_hours", { precision: 6, scale: 2 }).notNull().default("0"),
+  overtimePkr: integer("overtime_pkr").notNull().default(0),
   notes: text("notes"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -591,6 +599,7 @@ export const factoryExpenses = pgTable("factory_expenses", {
   vendorName: text("vendor_name"),
   narration: text("narration"),
   status: text("status").notNull().default("posted"),
+  createdByUserId: uuid("created_by_user_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -666,5 +675,66 @@ export const factoryBrokerMasters = pgTable("factory_broker_masters", {
   commissionPct: numeric("commission_pct", { precision: 6, scale: 2 }).notNull().default("0"),
   notes: text("notes"),
   active: text("active").notNull().default("yes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const factoryCashSessions = pgTable("factory_cash_sessions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id")
+    .notNull()
+    .references(() => organizations.id, { onDelete: "cascade" }),
+  branchId: uuid("branch_id")
+    .notNull()
+    .references(() => popsBranches.id, { onDelete: "cascade" }),
+  openedByUserId: uuid("opened_by_user_id"),
+  closedByUserId: uuid("closed_by_user_id"),
+  openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  openingFloatPkr: integer("opening_float_pkr").notNull().default(0),
+  countedCashPkr: integer("counted_cash_pkr"),
+  expectedCashPkr: integer("expected_cash_pkr"),
+  overShortPkr: integer("over_short_pkr"),
+  status: text("status").notNull().default("open"),
+  notes: text("notes"),
+});
+
+export const factoryCashMovements = pgTable("factory_cash_movements", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id")
+    .notNull()
+    .references(() => organizations.id, { onDelete: "cascade" }),
+  branchId: uuid("branch_id")
+    .notNull()
+    .references(() => popsBranches.id, { onDelete: "cascade" }),
+  sessionId: uuid("session_id").references(() => factoryCashSessions.id, { onDelete: "set null" }),
+  movementDate: text("movement_date").notNull(),
+  type: text("type").notNull(),
+  amountPkr: integer("amount_pkr").notNull(),
+  reason: text("reason"),
+  partyId: uuid("party_id").references(() => factoryParties.id, { onDelete: "set null" }),
+  jobBillId: uuid("job_bill_id").references(() => factoryJobBills.id, { onDelete: "set null" }),
+  createdByUserId: uuid("created_by_user_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const factoryJobBillCollections = pgTable("factory_job_bill_collections", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id")
+    .notNull()
+    .references(() => organizations.id, { onDelete: "cascade" }),
+  branchId: uuid("branch_id")
+    .notNull()
+    .references(() => popsBranches.id, { onDelete: "cascade" }),
+  billId: uuid("bill_id")
+    .notNull()
+    .references(() => factoryJobBills.id, { onDelete: "cascade" }),
+  partyId: uuid("party_id")
+    .notNull()
+    .references(() => factoryParties.id, { onDelete: "restrict" }),
+  collectionDate: text("collection_date").notNull(),
+  amountPkr: integer("amount_pkr").notNull(),
+  payMode: text("pay_mode").notNull().default("cash"),
+  notes: text("notes"),
+  createdByUserId: uuid("created_by_user_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

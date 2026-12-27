@@ -303,7 +303,11 @@ export class EmbroideryService {
     return rows.map((r) => this.mapCustomerOrder(r));
   }
 
-  async createCustomerOrder(organizationId: string, input: CreateEmbroideryCustomerOrder) {
+  async createCustomerOrder(
+    organizationId: string,
+    input: CreateEmbroideryCustomerOrder,
+    createdByUserId?: string,
+  ) {
     const data = createEmbroideryCustomerOrderSchema.parse(input);
     const orderNumber =
       data.orderNumber?.trim() ||
@@ -320,6 +324,7 @@ export class EmbroideryService {
         dueDate: data.dueDate ?? null,
         quantity: data.quantity ?? 1,
         notes: data.notes ?? null,
+        createdByUserId: createdByUserId ?? null,
       })
       .returning();
     if (!row) throw new BadRequestException("Failed to create customer order");
@@ -406,7 +411,7 @@ export class EmbroideryService {
     };
   }
 
-  async createJob(organizationId: string, input: CreateEmbroideryJob) {
+  async createJob(organizationId: string, input: CreateEmbroideryJob, createdByUserId?: string) {
     const data = createEmbroideryJobSchema.parse(input);
     if (data.customerOrderId) {
       await this.assertCustomerOrder(organizationId, data.customerOrderId);
@@ -440,6 +445,7 @@ export class EmbroideryService {
         priority: data.priority ?? "normal",
         needleChartJson: data.needleChartJson ?? null,
         detailsJson: data.detailsJson ?? null,
+        createdByUserId: createdByUserId ?? null,
       })
       .returning();
     if (!row) throw new BadRequestException("Failed to create job");
@@ -772,6 +778,7 @@ export class EmbroideryService {
         notes: data.notes ?? null,
         vehicle: data.vehicle ?? null,
         driverName: data.driverName ?? null,
+        createdByUserId: /^[0-9a-f-]{36}$/i.test(userEmail) ? userEmail : null,
       })
       .returning();
     if (!row) throw new BadRequestException("Failed to create delivery");

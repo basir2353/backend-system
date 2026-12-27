@@ -158,6 +158,7 @@ export class EmbroideryController {
     return this.embroidery.createCustomerOrder(
       this.orgId(user),
       createEmbroideryCustomerOrderSchema.parse(body),
+      user.sub,
     );
   }
 
@@ -204,7 +205,11 @@ export class EmbroideryController {
   @Post("jobs")
   @RequirePermissions("embroidery.manage", "embroidery.production", "*")
   createJob(@CurrentUser() user: AccessJwtPayload, @Body() body: unknown) {
-    return this.embroidery.createJob(this.orgId(user), createEmbroideryJobSchema.parse(body));
+    return this.embroidery.createJob(
+      this.orgId(user),
+      createEmbroideryJobSchema.parse(body),
+      user.sub,
+    );
   }
 
   @Patch("jobs/:id")

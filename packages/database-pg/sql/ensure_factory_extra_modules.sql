@@ -91,6 +91,10 @@ CREATE TABLE IF NOT EXISTS factory_attendance (
   shift text NOT NULL DEFAULT 'day',
   status text NOT NULL DEFAULT 'present',
   hours numeric(6,2) NOT NULL DEFAULT 8,
+  check_in_at timestamptz,
+  check_out_at timestamptz,
+  overtime_hours numeric(6,2) NOT NULL DEFAULT 0,
+  overtime_pkr integer NOT NULL DEFAULT 0,
   notes text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -227,5 +231,10 @@ CREATE TABLE IF NOT EXISTS factory_broker_masters (
 );
 
 CREATE INDEX IF NOT EXISTS factory_po_org_idx ON factory_purchase_orders (organization_id, branch_id);
+ALTER TABLE factory_attendance ADD COLUMN IF NOT EXISTS check_in_at timestamptz;
+ALTER TABLE factory_attendance ADD COLUMN IF NOT EXISTS check_out_at timestamptz;
+ALTER TABLE factory_attendance ADD COLUMN IF NOT EXISTS overtime_hours numeric(6,2) NOT NULL DEFAULT 0;
+ALTER TABLE factory_attendance ADD COLUMN IF NOT EXISTS overtime_pkr integer NOT NULL DEFAULT 0;
+
 CREATE INDEX IF NOT EXISTS factory_attendance_org_date_idx ON factory_attendance (organization_id, attend_date);
 CREATE INDEX IF NOT EXISTS factory_expenses_org_date_idx ON factory_expenses (organization_id, expense_date);
