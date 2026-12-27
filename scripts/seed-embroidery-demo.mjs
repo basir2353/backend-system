@@ -31,6 +31,51 @@ if (!DATABASE_URL) {
 
 const EMAIL = (process.env.EMBROIDERY_ADMIN_EMAIL || "admin.embroidery@factory.demo").toLowerCase();
 const PASSWORD = process.env.SEED_USER_PASSWORD || getEnv("SEED_USER_PASSWORD", "Owner@12345");
+const STAFF_PASSWORD = process.env.SEED_STAFF_PASSWORD || getEnv("SEED_STAFF_PASSWORD", "Staff@12345");
+const STAFF = [
+  ["production_manager", "production.embroidery@factory.demo", "Production Manager"],
+  ["manager", "manager.embroidery@factory.demo", "Factory Manager"],
+  ["digitizer", "digitizer.embroidery@factory.demo", "Digitizer"],
+  ["machine_operator", "operator.embroidery@factory.demo", "Machine Operator"],
+  ["qc", "qc.embroidery@factory.demo", "QC Inspector"],
+  ["cashier", "booking.embroidery@factory.demo", "Job Booking"],
+  ["accountant", "accounts.embroidery@factory.demo", "Accountant"],
+  ["hr", "hr.embroidery@factory.demo", "HR"],
+];
+const STAFF_ACCESS = {
+  production_manager: {
+    permissions: ["pops.read", "embroidery.read", "embroidery.manage", "embroidery.production", "embroidery.qc", "embroidery.delivery", "pops.inventory.manage"],
+    nav: ["embroidery/dashboard", "embroidery/designs", "embroidery/machines", "embroidery/operators", "embroidery/inventory", "embroidery/inward-cn", "embroidery/orders", "embroidery/jobs", "embroidery/daily-sheet", "embroidery/print-jobs", "embroidery/materials", "embroidery/production", "embroidery/machine-production", "embroidery/qc", "embroidery/packing", "embroidery/outward-cn", "embroidery/delivery", "embroidery/receipt", "embroidery/attendance", "embroidery/piece-rate", "embroidery/maintenance-logs", "embroidery/mis", "embroidery/reports"],
+  },
+  manager: {
+    permissions: ["pops.read", "embroidery.read", "embroidery.manage", "embroidery.production", "embroidery.qc", "embroidery.delivery", "pops.inventory.manage", "pops.hr.manage", "pops.accounting.manage"],
+    nav: ["embroidery/dashboard", "embroidery/parties", "embroidery/designs", "embroidery/machines", "embroidery/operators", "embroidery/inventory", "embroidery/inward-cn", "embroidery/orders", "embroidery/jobs", "embroidery/daily-sheet", "embroidery/materials", "embroidery/production", "embroidery/machine-production", "embroidery/qc", "embroidery/packing", "embroidery/outward-cn", "embroidery/delivery", "embroidery/receipt", "embroidery/attendance", "embroidery/leave", "embroidery/piece-rate", "embroidery/cash", "embroidery/expenses", "embroidery/job-bills", "embroidery/job-costing", "embroidery/mis", "embroidery/reports"],
+  },
+  digitizer: {
+    permissions: ["pops.read", "embroidery.read", "embroidery.manage"],
+    nav: ["embroidery/dashboard", "embroidery/designs", "embroidery/jobs", "embroidery/print-jobs"],
+  },
+  machine_operator: {
+    permissions: ["pops.read", "embroidery.read", "embroidery.production"],
+    nav: ["embroidery/dashboard", "embroidery/jobs", "embroidery/machines", "embroidery/daily-sheet", "embroidery/production", "embroidery/machine-production", "embroidery/piece-rate"],
+  },
+  qc: {
+    permissions: ["pops.read", "embroidery.read", "embroidery.qc"],
+    nav: ["embroidery/dashboard", "embroidery/jobs", "embroidery/materials", "embroidery/production", "embroidery/qc"],
+  },
+  cashier: {
+    permissions: ["pops.read", "embroidery.read", "embroidery.manage"],
+    nav: ["embroidery/dashboard", "embroidery/parties", "embroidery/inward-cn", "embroidery/orders", "embroidery/jobs", "embroidery/receipt"],
+  },
+  accountant: {
+    permissions: ["pops.read", "pops.accounting.manage", "embroidery.read", "embroidery.manage"],
+    nav: ["embroidery/dashboard", "embroidery/parties", "embroidery/job-bills", "embroidery/cash", "embroidery/accounts", "embroidery/expenses", "embroidery/job-costing", "embroidery/payroll", "embroidery/reports"],
+  },
+  hr: {
+    permissions: ["pops.read", "pops.hr.manage", "embroidery.read", "embroidery.manage"],
+    nav: ["embroidery/dashboard", "embroidery/operators", "embroidery/attendance", "embroidery/leave", "embroidery/salary-slips", "embroidery/piece-rate", "embroidery/payroll"],
+  },
+};
 const ORG_NAME = "Embroidery Factory Demo";
 const LICENCE_KEY = "LIC-DEMO-EMBROIDERY";
 const BRANCH_CODE = "EMB-HQ";
@@ -66,6 +111,48 @@ async function ensureEmbroideryTables(client) {
     }
     await client.query(readFileSync(path, "utf8"));
     console.log("Applied", file);
+  }
+}
+
+async function seedStaff(client, orgId) {
+  const passwordHash = await bcrypt.hash(STAFF_PASSWORD, 10);
+  const now = new Date();
+  for (const [role, email, name] of STAFF) {
+    const access = STAFF_ACCESS[role];
+    const existing = await client.query(`select id from users where lower(email)=lower($1) limit 1`, [email]);
+    let userId = existing.rows[0]?.id;
+    if (userId) {
+      await client.query(
+        `update users set name=$2, password_hash=$3, last_set_password=$4, status='active', platform_role=null where id=$1`,
+        [userId, name, passwordHash, STAFF_PASSWORD],
+      );
+    } else {
+      userId = randomUUID();
+      await client.query(
+        `insert into users (id, email, name, password_hash, last_set_password, platform_role, status, created_at)
+         values ($1,$2,$3,$4,$5,null,'active',$6)`,
+        [userId, email, name, passwordHash, STAFF_PASSWORD, now],
+      );
+    }
+    const membership = await client.query(
+      `select user_id from organization_memberships where user_id=$1 and organization_id=$2 limit 1`,
+      [userId, orgId],
+    );
+    if (membership.rows[0]) {
+      await client.query(
+        `update organization_memberships set role=$3, permissions=$4::jsonb, nav_allowlist=$5::jsonb, branch_scope='all', active=true, pin_required=false
+         where user_id=$1 and organization_id=$2`,
+        [userId, orgId, role, JSON.stringify(access.permissions), JSON.stringify(access.nav)],
+      );
+    } else {
+      await client.query(
+        `insert into organization_memberships (
+          organization_id, user_id, role, permissions, nav_allowlist, branch_scope, pin_required, active, last_activity_at, created_at
+        ) values ($1,$2,$3,$4::jsonb,$5::jsonb,'all',false,true,$6,$6)`,
+        [orgId, userId, role, JSON.stringify(access.permissions), JSON.stringify(access.nav), now],
+      );
+    }
+    console.log("Staff ready", role);
   }
 }
 
@@ -278,6 +365,7 @@ async function main() {
     }
 
     await seedFactoryDemo(client, orgId, branchId);
+    await seedStaff(client, orgId);
 
     await client.query("COMMIT");
     console.log("\nEmbroidery factory demo ready:");

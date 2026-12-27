@@ -11,6 +11,8 @@ import { and, eq, isNull, ne } from "drizzle-orm";
 import {
   POPS_CAPABILITIES,
   POPS_ROLE_TEMPLATES,
+  embroideryNavAllowlistForRole,
+  embroideryPermissionsForRole,
   permissionsForPopsRole,
   type AcceptInvite,
   type CreateOrgUser,
@@ -478,15 +480,17 @@ export class UsersService implements OnApplicationBootstrap {
 
     const branchScope = input.branchScope.trim() === "All" ? "all" : input.branchScope.trim().toUpperCase();
     const staffPinHash = input.staffPin ? await hashStaffPin(input.staffPin) : null;
+    const embroidery = await this.isEmbroideryOrg(organizationId);
 
     await this.db.insert(organizationMemberships).values({
       organizationId,
       userId: user.id,
       role: input.role,
-      permissions: permissionsForPopsRole(input.role),
+      permissions: embroidery ? embroideryPermissionsForRole(input.role) : permissionsForPopsRole(input.role),
       branchScope,
       pinRequired: input.pinRequired,
       staffPinHash,
+      navAllowlist: embroidery ? embroideryNavAllowlistForRole(input.role) : null,
       lastActivityAt: null,
     });
 
@@ -517,8 +521,14 @@ export class UsersService implements OnApplicationBootstrap {
 
     const patch: Partial<typeof organizationMemberships.$inferInsert> = {};
     if (input.role !== undefined) {
+      const embroidery = await this.isEmbroideryOrg(organizationId);
       patch.role = input.role;
-      patch.permissions = permissionsForPopsRole(input.role);
+      patch.permissions = embroidery
+        ? embroideryPermissionsForRole(input.role)
+        : permissionsForPopsRole(input.role);
+      if (input.navAllowlist === undefined) {
+        patch.navAllowlist = embroidery ? embroideryNavAllowlistForRole(input.role) : membership.navAllowlist;
+      }
     }
     if (input.permissions !== undefined) {
       const cleaned = [...new Set(input.permissions.map((p) => p.trim()).filter(Boolean))];
@@ -791,13 +801,15 @@ export class UsersService implements OnApplicationBootstrap {
       .returning();
     if (!user) throw new BadRequestException("Failed to create account");
 
+    const embroidery = await this.isEmbroideryOrg(invite.organizationId);
     await this.db.insert(organizationMemberships).values({
       organizationId: invite.organizationId,
       userId: user.id,
       role: invite.role,
-      permissions: permissionsForPopsRole(invite.role),
+      permissions: embroidery ? embroideryPermissionsForRole(invite.role) : permissionsForPopsRole(invite.role),
       branchScope: invite.branchScope,
       pinRequired: invite.pinRequired,
+      navAllowlist: embroidery ? embroideryNavAllowlistForRole(invite.role) : null,
       lastActivityAt: new Date(),
     });
 
@@ -848,6 +860,15 @@ export class UsersService implements OnApplicationBootstrap {
     const user = rows.find((u) => u.id === userId);
     if (!user) throw new NotFoundException("User not found");
     return user;
+  }
+
+  private async isEmbroideryOrg(organizationId: string): Promise<boolean> {
+    const [org] = await this.db
+      .select({ systemType: organizations.systemType })
+      .from(organizations)
+      .where(eq(organizations.id, organizationId))
+      .limit(1);
+    return org?.systemType === "embroidery";
   }
 
   private async getMembership(organizationId: string, userId: string) {

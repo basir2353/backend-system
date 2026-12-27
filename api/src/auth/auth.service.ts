@@ -27,8 +27,11 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   applyOrgModuleCeiling,
   navAllowlistForPopsRole,
+  embroideryPermissionsForRole,
+  normalizeEmbroideryAppRole,
   permissionsForPlatformRole,
   permissionsForPopsRole,
+  resolveEmbroideryNavAllowlist,
   systemTypeSchema,
   type PlatformRole,
   type SystemType,
@@ -993,15 +996,25 @@ export class AuthService implements OnModuleInit {
       riderId = riders[0]?.id;
     }
 
+    const embroideryRole = normalizeEmbroideryAppRole(opts.role);
+    const permissions =
+      opts.systemType === "embroidery" && embroideryRole && embroideryRole !== "admin"
+        ? [...new Set([...opts.permissions, ...embroideryPermissionsForRole(opts.role)])]
+        : opts.permissions;
+    const navAllowlist =
+      opts.systemType === "embroidery"
+        ? resolveEmbroideryNavAllowlist(opts.role, opts.navAllowlist)
+        : opts.navAllowlist;
+
     const accessPayload: AccessJwtPayload = {
       sub: opts.userId,
       organizationId: opts.organizationId,
-      permissions: opts.permissions,
+      permissions,
       role: opts.role,
       branchScope: opts.branchScope,
       platformRole: opts.platformRole,
       systemType: opts.systemType,
-      navAllowlist: opts.navAllowlist,
+      navAllowlist,
       ...(riderId ? { riderId } : {}),
     };
 

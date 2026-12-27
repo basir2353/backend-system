@@ -23,6 +23,7 @@ export * from "./store";
 export * from "./education";
 export * from "./mobizone";
 export * from "./embroidery";
+export * from "./embroideryRoles";
 export * from "./factory";
 export * from "./taqreeb";
 export * from "./security";
