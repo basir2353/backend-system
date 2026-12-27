@@ -57,6 +57,7 @@ async function ensureEmbroideryTables(client) {
     "ensure_factory_tables.sql",
     "ensure_factory_depth.sql",
     "ensure_factory_extra_modules.sql",
+    "ensure_factory_shift_settings.sql",
   ]) {
     const path = join(sqlDir, file);
     if (!existsSync(path)) {

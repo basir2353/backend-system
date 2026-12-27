@@ -29,6 +29,7 @@ const FACTORY_SCHEMA_FILES = [
   "ensure_factory_depth.sql",
   "ensure_factory_extra_modules.sql",
   "ensure_embroidery_ai_cash.sql",
+  "ensure_factory_shift_settings.sql",
 ];
 
 /** Taqreeb hall / booking DDL. */
@@ -2167,6 +2168,21 @@ function stripSsl(raw) {
         console.log("[ensure-schema] OK: embroidery-ai-cash", part.slice(0, 48).replace(/\\n/g, " "));
       } catch (err) {
         console.warn("[ensure-schema] embroidery-ai-cash skip:", err && err.message ? err.message : err);
+      }
+    }
+  }
+  for (const chunk of factoryChunks) {
+    if (!String(chunk).includes("ensure_factory_shift_settings.sql")) continue;
+    const parts = String(chunk)
+      .split(";")
+      .map((s) => s.trim())
+      .filter((s) => s.replace(/--[^\\n]*/g, "").trim().length > 0);
+    for (const part of parts) {
+      try {
+        await client.query(part);
+        console.log("[ensure-schema] OK: factory-shift-settings", part.slice(0, 48).replace(/\\n/g, " "));
+      } catch (err) {
+        console.warn("[ensure-schema] factory-shift-settings skip:", err && err.message ? err.message : err);
       }
     }
   }

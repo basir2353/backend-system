@@ -17,6 +17,7 @@ import {
   factoryExtraModuleKindSchema,
   factoryStockTxnSchema,
   clockFactoryAttendanceSchema,
+  saveFactoryShiftSettingsSchema,
   type CreateFactoryDailySheet,
   type CreateFactoryInwardChallan,
   type CreateFactoryItem,
@@ -34,6 +35,7 @@ import {
   type FactoryExtraModuleKind,
   type FactoryStockTxn,
   type ClockFactoryAttendance,
+  type SaveFactoryShiftSettings,
 } from "@platform/contracts";
 import {
   factoryDailySheetLines,
@@ -54,6 +56,7 @@ import {
   factoryStockBalances,
   factoryStockLedger,
   factoryAttendance,
+  factoryShiftSettings,
   factoryBrokerMasters,
   factoryDefectReturns,
   factoryEwayRecords,
@@ -628,6 +631,7 @@ export class FactoryService {
 
   async createDailySheet(organizationId: string, input: CreateFactoryDailySheet) {
     const data = createFactoryDailySheetSchema.parse(input);
+    await this.assertWorkShift(organizationId, data.branchId, data.shift);
     const operatorIds = [
       ...new Set(data.lines.map((l) => l.operatorId).filter((id): id is string => Boolean(id))),
     ];
@@ -1925,9 +1929,81 @@ export class FactoryService {
     };
   }
 
+  private shiftsForCount(shiftsPerDay: number): Array<"day" | "night"> {
+    return shiftsPerDay >= 2 ? ["day", "night"] : ["day"];
+  }
+
+  private async readShiftsPerDay(organizationId: string, branchId: string): Promise<1 | 2> {
+    const [row] = await this.db
+      .select()
+      .from(factoryShiftSettings)
+      .where(
+        and(
+          eq(factoryShiftSettings.organizationId, organizationId),
+          eq(factoryShiftSettings.branchId, branchId),
+        ),
+      )
+      .limit(1);
+    return row?.shiftsPerDay === 2 ? 2 : 1;
+  }
+
+  private async assertWorkShift(organizationId: string, branchId: string, shift: string) {
+    const shiftsPerDay = await this.readShiftsPerDay(organizationId, branchId);
+    const allowed = this.shiftsForCount(shiftsPerDay);
+    const normalized = shift === "general" && shiftsPerDay === 1 ? "day" : shift;
+    if (!allowed.includes(normalized as "day" | "night")) {
+      throw new BadRequestException(
+        shiftsPerDay === 1
+          ? "Is factory mein 1 din ki 1 shift hai. Night shift band hai."
+          : "Shift Day ya Night honi chahiye.",
+      );
+    }
+    return normalized === "night" ? "night" : "day";
+  }
+
+  async getShiftSettings(organizationId: string, branchId: string) {
+    const shiftsPerDay = await this.readShiftsPerDay(organizationId, branchId);
+    return {
+      branchId,
+      shiftsPerDay,
+      shifts: this.shiftsForCount(shiftsPerDay),
+    };
+  }
+
+  async saveShiftSettings(organizationId: string, input: SaveFactoryShiftSettings) {
+    const data = saveFactoryShiftSettingsSchema.parse(input);
+    const shiftsPerDay = data.shiftsPerDay === 2 ? 2 : 1;
+    const [existing] = await this.db
+      .select()
+      .from(factoryShiftSettings)
+      .where(
+        and(
+          eq(factoryShiftSettings.organizationId, organizationId),
+          eq(factoryShiftSettings.branchId, data.branchId),
+        ),
+      )
+      .limit(1);
+    if (existing) {
+      await this.db
+        .update(factoryShiftSettings)
+        .set({ shiftsPerDay, updatedAt: new Date() })
+        .where(eq(factoryShiftSettings.id, existing.id));
+    } else {
+      await this.db.insert(factoryShiftSettings).values({
+        organizationId,
+        branchId: data.branchId,
+        shiftsPerDay,
+      });
+    }
+    return this.getShiftSettings(organizationId, data.branchId);
+  }
+
   async attendanceBoard(organizationId: string, branchId: string, date?: string, shift?: string) {
     const attendDate = date?.trim() || todayDateText();
-    const shiftName = shift?.trim() || "day";
+    const shiftsPerDay = await this.readShiftsPerDay(organizationId, branchId);
+    const allowed = this.shiftsForCount(shiftsPerDay);
+    const requested = shift?.trim() || "day";
+    const shiftName = allowed.includes(requested as "day" | "night") ? requested : "day";
     const operators = await this.db
       .select()
       .from(factoryOperators)
@@ -1973,6 +2049,7 @@ export class FactoryService {
     return {
       attendDate,
       shift: shiftName,
+      shiftsPerDay,
       standardHours: STANDARD_SHIFT_HOURS,
       present: board.filter((r) => r.status === "present" || r.status === "half").length,
       absent: board.filter((r) => r.status === "absent").length,
@@ -2010,7 +2087,7 @@ export class FactoryService {
     return rows.map(({ attendance, code, name }) => ({
       id: attendance.id,
       operatorId: attendance.operatorId,
-      operatorName: `${code ?? ""} ${name ?? ""}`.trim() || attendance.operatorId,
+      operatorName: `${code ?? ""} ${name ?? ""}`.trim() || "Unknown operator",
       attendDate: attendance.attendDate,
       shift: attendance.shift,
       status: attendance.status,
@@ -2026,7 +2103,7 @@ export class FactoryService {
   async clockAttendance(organizationId: string, input: ClockFactoryAttendance) {
     const data = clockFactoryAttendanceSchema.parse(input);
     const attendDate = data.attendDate?.trim() || todayDateText();
-    const shift = data.shift ?? "day";
+    const shift = await this.assertWorkShift(organizationId, data.branchId, data.shift ?? "day");
     const [operator] = await this.db
       .select()
       .from(factoryOperators)

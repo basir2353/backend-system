@@ -22,6 +22,7 @@ import {
   createFactoryCashMovementSchema,
   openFactoryCashSessionSchema,
   clockFactoryAttendanceSchema,
+  saveFactoryShiftSettingsSchema,
 } from "@platform/contracts";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { CurrentUser } from "../auth/current-user.decorator";
@@ -328,6 +329,19 @@ export class FactoryController {
   @RequirePermissions("embroidery.manage", "*")
   analyzeDesign(@CurrentUser() user: AccessJwtPayload, @Body() body: unknown) {
     return this.factory.analyzeDesignAi(this.orgId(user), factoryDesignAiAnalyzeSchema.parse(body));
+  }
+
+  @Get("shift-settings")
+  @RequirePermissions("embroidery.read", "embroidery.manage", "*")
+  shiftSettings(@CurrentUser() user: AccessJwtPayload, @Query("branchId") branchId: string) {
+    if (!branchId?.trim()) throw new BadRequestException("branchId query is required");
+    return this.factory.getShiftSettings(this.orgId(user), branchId);
+  }
+
+  @Post("shift-settings")
+  @RequirePermissions("embroidery.manage", "*")
+  saveShiftSettings(@CurrentUser() user: AccessJwtPayload, @Body() body: unknown) {
+    return this.factory.saveShiftSettings(this.orgId(user), saveFactoryShiftSettingsSchema.parse(body));
   }
 
   @Get("attendance")

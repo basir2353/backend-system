@@ -564,7 +564,7 @@ export class FactoryOpsService {
       if (existing) return existing;
       const row: Agg = {
         userId: key,
-        userName: names.get(key) ?? (key === "unknown" ? "Unknown" : key),
+        userName: names.get(key) ?? (key === "unknown" ? "Unknown" : "Unknown user"),
         orders: 0,
         bills: 0,
         billedPkr: 0,
@@ -658,7 +658,7 @@ export class FactoryOpsService {
       if (existing) return existing;
       const row: Agg = {
         operatorId: key,
-        operatorName: opName.get(key) ?? (key === "unknown" ? "Unassigned" : key),
+        operatorName: opName.get(key) ?? (key === "unknown" ? "Unassigned" : "Unknown operator"),
         hours: 0,
         overtimeHours: 0,
         stitches: 0,
